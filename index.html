@@ -34,7 +34,7 @@ ul{padding-inline-start:20px}li{margin:6px 0}.tag{display:inline-block;backgroun
    Règles : la machine ne compte jamais le bégaiement ; elle n'interrompt jamais ; aucun « faux ». Seuils et vitesses = choix MyManar, provisoires. */
 const $=(s,r=document)=>r.querySelector(s),app=$('#app'),el=h=>{const t=document.createElement('template');t.innerHTML=h.trim();return t.content.firstElementChild},wait=ms=>new Promise(r=>setTimeout(r,ms));
 const DEF={floor:-60,noise:-55,voice:null,set:false,hello:false,seen:{},grand:false,open:{doux:true,pas:true,pauses:true,vrai:true},speed:0,tick:false,log:[],sev:{},vrai:[]};
-let S=(()=>{try{return{...DEF,...JSON.parse(localStorage.getItem('parler-v1')||'{}')}}catch(e){return{...DEF}}})();if(S.voice===null)S.set=false;/* l'ancien réglage ne connaissait pas la voix */
+let S=(()=>{try{return{...DEF,...JSON.parse(localStorage.getItem('parler-v1')||'{}')}}catch(e){return{...DEF}}})();if(S.voice===null||S.mic!==2){S.set=false;S.mic=2}/* un réglage fait avec l'ancien micro n'est plus bon : on le refait une fois */
 const save=()=>{try{localStorage.setItem('parler-v1',JSON.stringify(S))}catch(e){}};
 const day=(d=new Date())=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 const log=(k,x={})=>{S.log.push({day:day(),k,...x});save()},today=k=>S.log.some(a=>a.day===day()&&a.k===k);
@@ -45,9 +45,11 @@ const face=n=>`<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="2
 let tickCx;
 /* ---------- micro ---------- */
 let RUN=0,TAKE=null,PL=null;
-const AU={async init(){if(this.st){if(this.cx.state==='suspended')await this.cx.resume();return true}if(!navigator.mediaDevices?.getUserMedia)return false;try{this.st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:false,autoGainControl:false}})}catch(e){return false}
+const AU={async init(){if(this.st){if(this.cx.state==='suspended')await this.cx.resume();return true}if(!navigator.mediaDevices?.getUserMedia)return false;try{this.st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,voiceIsolation:false}}/* echoCancellation allumé = sur beaucoup d'appareils, un filtre qui efface un son tenu (« aaaa ») comme un bruit de fond */)}catch(e){return false}
   this.cx=new(window.AudioContext||webkitAudioContext)();this.an=this.cx.createAnalyser();this.an.fftSize=1024;this.cx.createMediaStreamSource(this.st).connect(this.an);this.b=new Float32Array(1024);if(this.cx.state==='suspended')await this.cx.resume();return true},
-  lv(){this.an.getFloatTimeDomainData(this.b);let s=0;for(const x of this.b)s+=x*x;return 10*Math.log10(s/1024+1e-12)}};
+  lv(){this.an.getFloatTimeDomainData(this.b);let s=0;for(const x of this.b)s+=x*x;return 10*Math.log10(s/1024+1e-12)},
+  /* un son tenu se répète régulièrement : on le reconnaît même doux */
+  tone(){const b=this.b,r=this.cx.sampleRate,n=512;let best=0;for(let k=Math.floor(r/450);k<=Math.min(500,r/95);k+=2){let c=0,x=0,y=0;for(let i=0;i<n;i+=2){c+=b[i]*b[i+k];x+=b[i]*b[i];y+=b[i+k]*b[i+k]}const q=c/Math.sqrt(x*y+1e-18);if(q>best)best=q}return best>.7}};
 const thr=()=>Math.min(Math.max(S.floor+8,S.noise+3),(S.voice??0)-8);
 /* la voix de cette personne : 0 = silence, 1 = sa voix de tous les jours */
 const own=l=>Math.max(0,Math.min(1.35,(l-thr()+2)/((S.voice??-25)-thr()+2)));
@@ -127,8 +129,9 @@ function go_doux(i=0){first('doux',()=>{const[w,k,a,b,R,D]=DOUX[i];page(top_('La
   const go=async()=>{btns();quiet();let on=null,q=0,P=[],pre=[],hot=0,last=0,tl=0,done=false;const lim=thr();
     const t=await start((l,v,ms)=>{const dt=Math.min(100,ms-tl);tl=ms;if(done)return;q+=(own(l)-q)*Math.min(1,dt/70);
       if(on===null){pre.push([ms,q]);while(pre.length&&pre[0][0]<ms-160)pre.shift();hot=ms>250&&l>lim?hot+dt:0;if(hot>=70){on=ms-hot;last=ms;P=pre.filter(p=>p[0]>=on).map(p=>[p[0]-on,p[1]]);say_(u('Monte avec la boule…','Montez avec la boule…'))}draw(0);return}
-      const s=ms-on;if(l>lim)last=ms;if(s<=D)P.push([s,q]);draw(Math.min(s,D),P);
+      const s=ms-on;if(l>lim-4&&l>S.floor+4||l>S.floor+3&&AU.tone())last=ms;if(s<=D)P.push([s,q]);draw(Math.min(s,D),P);
       if(s>R&&s-dt<=R)say_(u('Voilà. Continue avec ta voix de tous les jours.','Voilà. Continuez avec votre voix habituelle.'));
+      if(s>D&&s-dt<=D)say_(u('C’est le bout de la colline. Tu peux t’arrêter.','C’est le bout de la colline. Vous pouvez vous arrêter.'));
       if(s>R&&ms-last>1500||s>=D&&ms-last>500){done=true;fin()}},true);
     if(run!==RUN)return;if(!t){say_(NOMIC);btns([I.mic+' Réessayer',go,1]);return}
     say_(u('Je t’écoute. La boule part quand tu commences.','Je vous écoute. La boule part quand vous commencez.'));btns([I.stop+' J’ai fini',()=>{if(!done){done=true;fin()}},1]);
